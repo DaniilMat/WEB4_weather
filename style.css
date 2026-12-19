@@ -1,0 +1,966 @@
+:root {
+  /* Классическая палитра интерфейса Terraria */
+  --t-ui-top: rgba(68, 84, 168, 0.9);
+  --t-ui-bot: rgba(41, 52, 114, 0.92);
+  --t-ui-dark: rgba(26, 34, 78, 0.92);
+  --t-slot-top: rgba(59, 75, 156, 0.88);
+  --t-slot-bot: rgba(38, 49, 108, 0.92);
+  --t-slot-active-top: rgba(246, 206, 72, 0.95);
+  --t-slot-active-bot: rgba(196, 138, 22, 0.95);
+
+  --t-border-outer: #11152c;
+  --t-border-light: #8ea2ff;
+  --t-border-mid: #5d72d4;
+  --t-border-shadow: #1e2654;
+
+  --t-gold: #ffe052;
+  --t-gold-dark: #c48814;
+  --t-grass: #54c43f;
+  --t-dirt: #8a5a36;
+  --t-text: #ffffff;
+  --t-text-muted: #c8d4ff;
+  --t-danger: #ff6b6b;
+  --t-chat-event: #7dff9b;
+  --t-chat-sys: #ffe97f;
+
+  --font-pixel: "Pixelify Sans", "Courier New", monospace;
+  /* 8-направленная чёрная обводка текста, как в Terraria */
+  --t-stroke:
+    -2px -2px 0 #11152c,
+     2px -2px 0 #11152c,
+    -2px  2px 0 #11152c,
+     2px  2px 0 #11152c,
+     0px  2px 0 #11152c,
+     2px  0px 0 #11152c,
+    -2px  0px 0 #11152c,
+     0px -2px 0 #11152c;
+  --t-stroke-sm:
+    -1px -1px 0 #11152c,
+     1px -1px 0 #11152c,
+    -1px  1px 0 #11152c,
+     1px  1px 0 #11152c;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  min-height: 100%;
+  font-family: var(--font-pixel);
+  color: var(--t-text);
+  background-color: #1c2c5e;
+  line-height: 1.35;
+  overflow-x: hidden;
+}
+
+/* Фоновый Canvas мира Terraria */
+#sky-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Контейнер приложения */
+.app-wrapper {
+  position: relative;
+  z-index: 1;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 16px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Фирменная панель Terraria с объёмным пиксельным бордером */
+.t-panel {
+  background: linear-gradient(180deg, var(--t-ui-top) 0%, var(--t-ui-bot) 100%);
+  border: 3px solid var(--t-border-outer);
+  box-shadow:
+    inset 0 3px 0 var(--t-border-light),
+    inset 3px 0 0 var(--t-border-mid),
+    inset -3px 0 0 var(--t-border-shadow),
+    inset 0 -3px 0 var(--t-border-shadow),
+    0 5px 0 rgba(10, 14, 34, 0.6);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+/* Кнопки Terraria */
+.t-btn {
+  font-family: var(--font-pixel);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--t-text);
+  text-shadow: var(--t-stroke-sm);
+  background: linear-gradient(180deg, #5c74d6 0%, #3a4c9e 100%);
+  border: 3px solid var(--t-border-outer);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -3px 0 rgba(17, 21, 44, 0.45),
+    0 3px 0 var(--t-border-outer);
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: transform 0.07s ease, filter 0.1s ease;
+  white-space: nowrap;
+}
+
+.t-btn:hover {
+  filter: brightness(1.14);
+}
+
+.t-btn:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.2),
+    0 1px 0 var(--t-border-outer);
+}
+
+.t-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.t-btn-gold {
+  color: #fffbe0;
+  background: linear-gradient(180deg, #f7cb45 0%, #c48412 100%);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 250, 195, 0.55),
+    inset 0 -3px 0 rgba(110, 64, 0, 0.5),
+    0 3px 0 var(--t-border-outer);
+}
+
+.t-icon-btn {
+  font-family: var(--font-pixel);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--t-text);
+  text-shadow: var(--t-stroke-sm);
+  background: linear-gradient(180deg, #c74242 0%, #8a2424 100%);
+  border: 3px solid var(--t-border-outer);
+  border-radius: 6px;
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.t-icon-btn:hover {
+  filter: brightness(1.15);
+}
+
+/* Шапка + HUD сердец/маны */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.radio-sprite {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  background: var(--t-ui-dark);
+  border: 3px solid var(--t-border-outer);
+  box-shadow: inset 0 0 0 2px var(--t-border-mid);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.radio-sprite svg {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.brand-title {
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--t-grass);
+  text-shadow:
+    0 3px 0 var(--t-dirt),
+    var(--t-stroke);
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+
+.brand-subtitle {
+  font-size: 0.88rem;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke-sm);
+  margin-top: 2px;
+}
+
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.hud-vitals {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.hearts-row,
+.mana-row {
+  display: flex;
+  gap: 4px;
+}
+
+/* Пиксельные сердечки Terraria на чистом CSS */
+.px-heart {
+  width: 16px;
+  height: 14px;
+  display: inline-block;
+  background: #e62e3d;
+  border: 2px solid #11152c;
+  border-radius: 4px 4px 8px 8px;
+  box-shadow: inset 3px 3px 0 #ff858f, inset -2px -2px 0 #991320;
+}
+
+/* Пиксельные звёзды маны */
+.px-star {
+  width: 14px;
+  height: 14px;
+  display: inline-block;
+  background: #38a9ff;
+  border: 2px solid #11152c;
+  transform: rotate(45deg) scale(0.82);
+  box-shadow: inset 2px 2px 0 #9ce0ff, inset -2px -2px 0 #1757b8;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Хотбар (инвентарь локаций) */
+.hotbar-panel {
+  padding: 12px 14px;
+}
+
+.hotbar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.section-label {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke-sm);
+  letter-spacing: 0.03em;
+}
+
+.slots-counter {
+  font-size: 0.9rem;
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+}
+
+.hotbar-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.city-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 48px;
+  max-width: 245px;
+  padding: 8px 10px 6px 24px;
+  background: linear-gradient(180deg, var(--t-slot-top) 0%, var(--t-slot-bot) 100%);
+  border: 3px solid var(--t-border-outer);
+  box-shadow:
+    inset 0 2px 0 var(--t-border-light),
+    inset 0 -2px 0 var(--t-border-shadow);
+  border-radius: 7px;
+  color: var(--t-text);
+  font-family: var(--font-pixel);
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: transform 0.08s ease, filter 0.1s ease;
+}
+
+.city-slot:hover {
+  filter: brightness(1.12);
+}
+
+/* Золотая рамка активного слота Terraria */
+.city-slot.active {
+  background: linear-gradient(180deg, var(--t-slot-active-top) 0%, var(--t-slot-active-bot) 100%);
+  color: #ffffff;
+  text-shadow: var(--t-stroke-sm);
+  box-shadow:
+    inset 0 3px 0 #fff7ba,
+    inset 0 -3px 0 #8a5800,
+    0 0 0 2px var(--t-gold);
+  transform: translateY(-1px);
+}
+
+.slot-index {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: var(--t-stroke-sm);
+}
+
+.slot-icon {
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.slot-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  text-shadow: var(--t-stroke-sm);
+}
+
+.slot-remove {
+  margin-left: 2px;
+  background: rgba(17, 21, 44, 0.55);
+  border: 2px solid var(--t-border-outer);
+  color: #fff;
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  font-family: var(--font-pixel);
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.slot-remove:hover {
+  background: var(--t-danger);
+}
+
+.city-slot.add-slot {
+  padding-left: 12px;
+  background: rgba(26, 34, 78, 0.72);
+  border-style: dashed;
+  border-color: var(--t-gold);
+  box-shadow: none;
+  color: var(--t-gold);
+  font-weight: 700;
+  text-shadow: var(--t-stroke-sm);
+}
+
+/* Состояния: загрузка, ошибка, пусто */
+.state-box {
+  text-align: center;
+  padding: 36px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.state-title {
+  font-size: 1.5rem;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke);
+}
+
+.error-title {
+  color: var(--t-danger);
+}
+
+.state-desc {
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+  max-width: 480px;
+}
+
+.state-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.tombstone-sprite {
+  width: 56px;
+  height: 56px;
+}
+
+.tombstone-sprite svg {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.empty-sprite {
+  font-size: 2.8rem;
+}
+
+/* Прогресс-бар загрузки мира Terraria */
+.t-progress-bar {
+  width: min(320px, 90%);
+  height: 18px;
+  background: #141936;
+  border: 3px solid var(--t-border-outer);
+  box-shadow: inset 0 0 0 2px #4c5eb0;
+  border-radius: 4px;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.t-progress-fill {
+  height: 100%;
+  width: 45%;
+  background: repeating-linear-gradient(
+    90deg,
+    #54c43f 0 10px,
+    #7ae65c 10px 20px
+  );
+  animation: terrariaLoad 1.2s infinite ease-in-out;
+}
+
+@keyframes terrariaLoad {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(240%); }
+}
+
+/* Прыгающий Синий Слизень */
+.slime-loader {
+  position: relative;
+  width: 64px;
+  height: 60px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.slime-body {
+  width: 46px;
+  height: 34px;
+  background: #2cb5ff;
+  border: 3px solid #11152c;
+  border-radius: 50% 50% 22% 22%;
+  box-shadow:
+    inset -6px -6px 0 #1470c7,
+    inset 6px 6px 0 #9be8ff;
+  animation: slimeBounce 0.65s infinite ease-in-out;
+}
+
+.slime-shadow {
+  position: absolute;
+  bottom: 0;
+  width: 48px;
+  height: 8px;
+  background: rgba(10, 14, 34, 0.55);
+  border-radius: 50%;
+  animation: slimeShadow 0.65s infinite ease-in-out;
+}
+
+@keyframes slimeBounce {
+  0%, 100% { transform: translateY(0) scaleX(1.12) scaleY(0.86); }
+  50% { transform: translateY(-22px) scaleX(0.9) scaleY(1.12); }
+}
+
+@keyframes slimeShadow {
+  0%, 100% { transform: scaleX(1.1); opacity: 0.6; }
+  50% { transform: scaleX(0.65); opacity: 0.25; }
+}
+
+/* Основной блок погоды */
+.weather-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.current-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.current-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.badge-row {
+  margin-bottom: 6px;
+}
+
+.biome-badge {
+  display: inline-block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: var(--t-stroke-sm);
+  background: linear-gradient(180deg, #54c43f 0%, #2d8024 100%);
+  border: 2px solid var(--t-border-outer);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  padding: 2px 10px;
+}
+
+.city-title {
+  font-size: 2rem;
+  color: #ffffff;
+  text-shadow: var(--t-stroke);
+  line-height: 1.15;
+  word-break: break-word;
+}
+
+.city-meta {
+  font-size: 0.94rem;
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+  margin-top: 4px;
+}
+
+.current-temp-block {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--t-ui-dark);
+  border: 3px solid var(--t-border-outer);
+  box-shadow: inset 0 0 0 2px var(--t-border-mid);
+  border-radius: 8px;
+  padding: 10px 16px;
+}
+
+.weather-pixel-icon {
+  width: 68px;
+  height: 68px;
+  flex-shrink: 0;
+}
+
+.weather-pixel-icon svg {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 #11152c);
+}
+
+.temp-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.temp-value {
+  font-size: 2.9rem;
+  font-weight: 700;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke);
+  line-height: 1;
+}
+
+.weather-desc {
+  font-size: 1.05rem;
+  color: var(--t-text);
+  text-shadow: var(--t-stroke-sm);
+  margin-top: 4px;
+}
+
+/* Характеристики (Информационные аксессуары) */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stat-slot {
+  background: var(--t-ui-dark);
+  border: 3px solid var(--t-border-outer);
+  box-shadow:
+    inset 0 2px 0 #5b6ec9,
+    inset 0 -2px 0 #171d45;
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stat-icon {
+  font-size: 1.45rem;
+  filter: drop-shadow(0 2px 0 #11152c);
+  flex-shrink: 0;
+}
+
+.stat-label {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+}
+
+.stat-val {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--t-text);
+  text-shadow: var(--t-stroke-sm);
+}
+
+/* Прогноз на 4 дня */
+.forecast-header {
+  margin-bottom: 12px;
+}
+
+.forecast-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.forecast-card {
+  background: linear-gradient(180deg, rgba(45, 57, 122, 0.92) 0%, rgba(26, 34, 78, 0.95) 100%);
+  border: 3px solid var(--t-border-outer);
+  box-shadow:
+    inset 0 2px 0 var(--t-border-mid),
+    inset 0 -2px 0 var(--t-border-shadow);
+  border-radius: 7px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+}
+
+.forecast-card.is-today {
+  box-shadow:
+    inset 0 2px 0 var(--t-gold),
+    inset 0 -2px 0 #8a5800,
+    0 0 0 2px rgba(255, 224, 82, 0.45);
+}
+
+.fc-day {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke-sm);
+}
+
+.fc-date {
+  font-size: 0.82rem;
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+}
+
+.fc-icon {
+  width: 50px;
+  height: 50px;
+}
+
+.fc-icon svg {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 #11152c);
+}
+
+.fc-temps {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 1.2rem;
+  text-shadow: var(--t-stroke-sm);
+}
+
+.fc-max {
+  font-weight: 700;
+  color: var(--t-text);
+}
+
+.fc-min {
+  color: var(--t-text-muted);
+  font-size: 0.95rem;
+}
+
+.fc-desc {
+  font-size: 0.86rem;
+  color: var(--t-text);
+  text-shadow: var(--t-stroke-sm);
+  min-height: 2.4em;
+  display: flex;
+  align-items: center;
+}
+
+.fc-extra {
+  font-size: 0.8rem;
+  color: #8be0ff;
+  text-shadow: var(--t-stroke-sm);
+}
+
+/* Внутриигровой чат Terraria */
+.t-chat-box {
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-line {
+  font-size: 0.96rem;
+  font-weight: 600;
+  text-shadow: var(--t-stroke);
+}
+
+.chat-event {
+  color: var(--t-chat-event);
+}
+
+.chat-system {
+  color: var(--t-chat-sys);
+  font-size: 0.88rem;
+}
+
+/* Модальное окно */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(10, 14, 34, 0.74);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-window {
+  width: 100%;
+  max-width: 480px;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.modal-title {
+  font-size: 1.35rem;
+  color: var(--t-gold);
+  text-shadow: var(--t-stroke);
+}
+
+.geo-notice {
+  background: rgba(255, 224, 82, 0.16);
+  border: 2px solid var(--t-gold-dark);
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  color: #fff2a8;
+  text-shadow: var(--t-stroke-sm);
+  margin-bottom: 12px;
+}
+
+.city-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.input-label {
+  font-size: 0.95rem;
+  color: var(--t-text-muted);
+  text-shadow: var(--t-stroke-sm);
+}
+
+.autocomplete-wrap {
+  position: relative;
+}
+
+.t-input {
+  width: 100%;
+  font-family: var(--font-pixel);
+  font-size: 1rem;
+  color: var(--t-text);
+  background: #171f4a;
+  border: 3px solid var(--t-border-outer);
+  box-shadow: inset 0 0 0 2px #586cc4;
+  border-radius: 6px;
+  padding: 10px 12px;
+  outline: none;
+}
+
+.t-input:focus {
+  box-shadow: inset 0 0 0 2px var(--t-gold);
+}
+
+.dropdown-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  list-style: none;
+  background: #1a2354;
+  border: 3px solid var(--t-border-outer);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+  border-radius: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.dropdown-item {
+  padding: 9px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid rgba(155, 176, 255, 0.16);
+}
+
+.dropdown-item:last-child {
+  border-bottom: none;
+}
+
+.dropdown-item:hover,
+.dropdown-item.highlighted {
+  background: #3d52ad;
+  color: var(--t-gold);
+}
+
+.dropdown-country {
+  font-size: 0.82rem;
+  color: var(--t-text-muted);
+  flex-shrink: 0;
+}
+
+.dropdown-status {
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  color: var(--t-text-muted);
+}
+
+.input-error {
+  min-height: 1.3em;
+  font-size: 0.92rem;
+  color: var(--t-danger);
+  font-weight: 700;
+  text-shadow: var(--t-stroke-sm);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .stats-grid,
+  .forecast-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hud-vitals {
+    display: none;
+  }
+
+  .temp-value {
+    font-size: 2.4rem;
+  }
+
+  .city-title {
+    font-size: 1.6rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .app-wrapper {
+    padding: 12px 10px 40px;
+  }
+
+  .t-panel {
+    padding: 12px;
+  }
+
+  .top-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hud-right,
+  .top-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .top-actions .t-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .current-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .current-temp-block {
+    justify-content: center;
+  }
+
+  .forecast-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .modal-actions .t-btn {
+    width: 100%;
+  }
+}

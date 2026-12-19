@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Погодное Радио — Terraria Weather</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Многослойный пиксельный мир Terraria -->
+  <canvas id="sky-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-wrapper">
+    <!-- Верхний HUD в стиле Terraria -->
+    <header class="t-panel top-bar">
+      <div class="brand">
+        <!-- Пиксельный спрайт Погодного Радио -->
+        <div class="radio-sprite" aria-hidden="true">
+          <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="11" y="1" width="1" height="5" fill="#d9e4ff"/>
+            <rect x="10" y="1" width="3" height="1" fill="#ffd94a"/>
+            <rect x="2" y="5" width="12" height="9" fill="#141936"/>
+            <rect x="3" y="6" width="10" height="7" fill="#5e6b8a"/>
+            <rect x="4" y="7" width="5" height="4" fill="#233b5c"/>
+            <rect x="5" y="8" width="3" height="2" fill="#5ef2a8"/>
+            <rect x="10" y="7" width="2" height="2" fill="#ffd94a"/>
+            <rect x="10" y="10" width="2" height="2" fill="#ff6b6b"/>
+            <rect x="4" y="12" width="8" height="1" fill="#3a4359"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">ПОГОДНОЕ РАДИО</h1>
+          <p class="brand-subtitle">Информационный аксессуар • Террария</p>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <!-- Декоративный HUD: Сердца и Звёзды маны -->
+        <div class="hud-vitals" aria-hidden="true" title="Статус игрока">
+          <div class="hearts-row">
+            <span class="px-heart"></span>
+            <span class="px-heart"></span>
+            <span class="px-heart"></span>
+            <span class="px-heart"></span>
+            <span class="px-heart"></span>
+          </div>
+          <div class="mana-row">
+            <span class="px-star"></span>
+            <span class="px-star"></span>
+            <span class="px-star"></span>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <button id="btn-sound" class="t-btn" type="button" title="Включить или выключить 8-бит звуки" aria-pressed="true">
+            🔊 Звук
+          </button>
+          <button id="btn-refresh" class="t-btn t-btn-gold" type="button">
+            🔄 Обновить
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Хотбар инвентаря (слоты городов 1–9) -->
+    <nav class="t-panel hotbar-panel" aria-label="Инвентарь локаций">
+      <div class="hotbar-header">
+        <span class="section-label">Инвентарь локаций</span>
+        <span id="slots-counter" class="slots-counter">0 / 9</span>
+      </div>
+      <div id="city-hotbar" class="hotbar-slots" role="tablist"></div>
+    </nav>
+
+    <!-- Основной экран -->
+    <main class="main-content">
+      <!-- Состояние загрузки (стиль загрузки мира Terraria) -->
+      <section id="state-loading" class="t-panel state-box hidden" aria-live="polite">
+        <div class="slime-loader" aria-hidden="true">
+          <div class="slime-body"></div>
+          <div class="slime-shadow"></div>
+        </div>
+        <h2 class="state-title">Загрузка сводки мира...</h2>
+        <div class="t-progress-bar" aria-hidden="true">
+          <div class="t-progress-fill"></div>
+        </div>
+        <p id="loading-text" class="state-desc">Опрашиваем Погодное Радио</p>
+      </section>
+
+      <!-- Состояние ошибки (стиль Надгробия Terraria) -->
+      <section id="state-error" class="t-panel state-box hidden" role="alert">
+        <div class="tombstone-sprite" aria-hidden="true">
+          <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="5" y="2" width="6" height="1" fill="#141936"/>
+            <rect x="4" y="3" width="8" height="10" fill="#141936"/>
+            <rect x="5" y="3" width="6" height="9" fill="#9aa3b8"/>
+            <rect x="6" y="4" width="4" height="7" fill="#b8c1d4"/>
+            <rect x="7" y="5" width="2" height="1" fill="#5e677a"/>
+            <rect x="6" y="7" width="4" height="1" fill="#5e677a"/>
+            <rect x="2" y="12" width="12" height="3" fill="#141936"/>
+            <rect x="3" y="13" width="10" height="1" fill="#6b748a"/>
+          </svg>
+        </div>
+        <h2 class="state-title error-title">Связь с башней прервана!</h2>
+        <p id="error-message" class="state-desc">Не удалось получить данные о погоде.</p>
+        <div class="state-actions">
+          <button id="btn-retry" class="t-btn t-btn-gold" type="button">Повторить запрос</button>
+          <button id="btn-error-add" class="t-btn" type="button">+ Добавить город</button>
+        </div>
+      </section>
+
+      <!-- Пустое состояние -->
+      <section id="state-empty" class="t-panel state-box hidden">
+        <div class="empty-sprite" aria-hidden="true">🗺️</div>
+        <h2 class="state-title">Карта мира не открыта</h2>
+        <p class="state-desc">Разрешите доступ к геолокации или добавьте город в слот инвентаря.</p>
+        <div class="state-actions">
+          <button id="btn-empty-geo" class="t-btn t-btn-gold" type="button">📍 Моя геолокация</button>
+          <button id="btn-empty-add" class="t-btn" type="button">+ Выбрать город</button>
+        </div>
+      </section>
+
+      <!-- Успешное отображение прогноза -->
+      <div id="state-weather" class="weather-layout hidden">
+        <!-- Карточка текущей погоды -->
+        <section class="t-panel current-card" aria-label="Погода сегодня">
+          <div class="current-header">
+            <div class="location-col">
+              <div class="badge-row">
+                <span id="city-badge" class="biome-badge">Биом: Лес</span>
+              </div>
+              <h2 id="city-name" class="city-title">—</h2>
+              <p id="city-meta" class="city-meta">—</p>
+            </div>
+
+            <div class="current-temp-block">
+              <div id="current-icon" class="weather-pixel-icon" aria-hidden="true"></div>
+              <div class="temp-wrap">
+                <span id="current-temp" class="temp-value">--°C</span>
+                <span id="current-desc" class="weather-desc">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Показатели в стиле информационных аксессуаров Terraria -->
+          <div class="stats-grid">
+            <div class="stat-slot">
+              <span class="stat-icon" aria-hidden="true">🌡️</span>
+              <div>
+                <span class="stat-label">Ощущается</span>
+                <span id="stat-feels" class="stat-val">--°C</span>
+              </div>
+            </div>
+            <div class="stat-slot">
+              <span class="stat-icon" aria-hidden="true">💨</span>
+              <div>
+                <span class="stat-label">Ветер</span>
+                <span id="stat-wind" class="stat-val">-- км/ч</span>
+              </div>
+            </div>
+            <div class="stat-slot">
+              <span class="stat-icon" aria-hidden="true">💧</span>
+              <div>
+                <span class="stat-label">Влажность</span>
+                <span id="stat-humidity" class="stat-val">--%</span>
+              </div>
+            </div>
+            <div class="stat-slot">
+              <span class="stat-icon" aria-hidden="true">🧭</span>
+              <div>
+                <span class="stat-label">Давление</span>
+                <span id="stat-pressure" class="stat-val">-- гПа</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Прогноз на 4 дня (Сегодня + 3 следующих) -->
+        <section class="t-panel forecast-panel" aria-label="Прогноз на несколько дней">
+          <div class="forecast-header">
+            <h3 class="section-label">Календарь биома (Сегодня + 3 дня)</h3>
+          </div>
+          <div id="forecast-grid" class="forecast-grid"></div>
+        </section>
+
+        <!-- Игровой чат Terraria (статус обновления и подсказка) -->
+        <section class="t-chat-box" aria-live="polite">
+          <p id="terraria-tip" class="chat-line chat-event"></p>
+          <p id="last-updated" class="chat-line chat-system">Обновлено: —</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Модальное окно добавления города (в стиле диалога с NPC) -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="t-panel modal-window">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title">Добавить точку телепорта</h2>
+        <button id="btn-modal-close" class="t-icon-btn" type="button" aria-label="Закрыть окно">✕</button>
+      </div>
+
+      <p id="modal-geo-notice" class="geo-notice hidden">
+        Доступ к геолокации отклонён или недоступен. Выберите город из списка вручную.
+      </p>
+
+      <form id="add-city-form" class="city-form" novalidate autocomplete="off">
+        <label for="city-input" class="input-label">Название города</label>
+        <div class="autocomplete-wrap">
+          <input
+            id="city-input"
+            class="t-input"
+            type="text"
+            placeholder="Например: Москва, Санкт-Петербург, Токио..."
+            aria-autocomplete="list"
+            aria-controls="city-dropdown"
+            aria-expanded="false"
+          />
+          <ul id="city-dropdown" class="dropdown-list hidden" role="listbox"></ul>
+        </div>
+
+        <!-- Ошибка валидации строго под полем ввода -->
+        <p id="city-input-error" class="input-error" role="alert"></p>
+
+        <div class="modal-actions">
+          <button id="btn-use-geo" class="t-btn" type="button">📍 Использовать геолокацию</button>
+          <button id="btn-submit-city" class="t-btn t-btn-gold" type="submit">Добавить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
