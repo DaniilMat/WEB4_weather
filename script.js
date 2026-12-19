@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = 'terraria_weather_state_v4';
   const MAX_SLOTS = 9;
+  const FETCH_TIMEOUT_MS = 9000;
 
   const PRESET_CITIES = [
     { name: 'Москва', country: 'Россия', lat: 55.7558, lon: 37.6173 },
@@ -26,9 +27,15 @@
     { name: 'Берлин', country: 'Германия', lat: 52.52, lon: 13.405 },
     { name: 'Франкфурт-на-Майне', country: 'Германия', lat: 50.1109, lon: 8.6821 },
     { name: 'Токио', country: 'Япония', lat: 35.6762, lon: 139.6503 },
+    { name: 'Бангкок', country: 'Таиланд', lat: 13.7563, lon: 100.5018 },
     { name: 'Нью-Йорк', country: 'США', lat: 40.7128, lon: -74.006 },
     { name: 'Сидней', country: 'Австралия', lat: -33.8688, lon: 151.2093 },
     { name: 'Дубай', country: 'ОАЭ', lat: 25.2048, lon: 55.2708 }
+  ];
+
+  const BEACH_CITIES = [
+    'сочи', 'сидней', 'майами', 'анталья', 'барселона', 'ницца',
+    'гонолулу', 'лимассол', 'владивосток', 'анапа', 'геленджик', 'ялта', 'дубровник'
   ];
 
   function detectCalendarSeason(lat = 55, isoDate = null) {
@@ -41,34 +48,38 @@
     return 'autumn';
   }
 
-  // Логический выбор визуального сезона с учётом реальной температуры и осадков
-  function resolveVisualSeason(calendarSeason, temp, weatherType) {
-    // Снежная зима — только если действительно холодно (<= 1°C)
+  function isAridRegion(lat, lon) {
+    if (lat >= 14 && lat <= 33 && lon >= -17 && lon <= 60) return true;
+    if (lat >= 24 && lat <= 37 && lon >= -118 && lon <= -103) return true;
+    if (lat >= -31 && lat <= -19 && lon >= 115 && lon <= 142) return true;
+    if (lat >= 37 && lat <= 45 && lon >= 54 && lon <= 66) return true;
+    return false;
+  }
+
+  function resolveVisualSeason(calendarSeason, temp, weatherType, city, humidity = 50) {
+    const lat = city?.lat ?? 55;
+    const lon = city?.lon ?? 37;
+    const name = (city?.name || '').toLowerCase();
+
     if (temp <= -2) return 'winter';
-    if (temp <= 1 && (calendarSeason === 'winter' || weatherType === 'snow')) {
-      return 'winter';
-    }
-
-    // Если по календарю зима, но на улице плюс
-    if (calendarSeason === 'winter') {
-      if (temp >= 15) return 'summer'; // тёплый климат (Дубай, тропики)
-      return 'mild_winter';            // бесснежная прохладная зима
-    }
-
-    // Осень при высокой температуре выглядит как тёплое лето
+    if (temp <= 1 && (calendarSeason === 'winter' || weatherType === 'snow')) return 'winter';
+    if (isAridRegion(lat, lon) || (temp >= 29 && humidity <= 35)) return 'desert';
+    if (temp >= 14 && BEACH_CITIES.some((b) => name.includes(b))) return 'beach';
+    if (Math.abs(lat) <= 23.5 && temp >= 20) return 'jungle';
+    if (calendarSeason === 'winter') return temp >= 15 ? 'summer' : 'mild_winter';
     if (calendarSeason === 'autumn' && temp >= 23) return 'summer';
-
     return calendarSeason;
   }
 
   const state = {
     cities: [],
     activeId: null,
-    soundEnabled: true,
+    isLoading: false,
     weatherCache: new Map(),
     suggestions: [],
     selectedCandidate: null,
     highlightIndex: -1,
+    sceneOverride: null,
     activeScene: {
       type: 'clear',
       isDay: true,
@@ -80,7 +91,6 @@
 
   const dom = {
     canvas: document.getElementById('sky-canvas'),
-    btnSound: document.getElementById('btn-sound'),
     btnRefresh: document.getElementById('btn-refresh'),
     btnAddTop: document.getElementById('btn-add-top'),
     hotbar: document.getElementById('city-hotbar'),
@@ -98,6 +108,7 @@
 
     cityName: document.getElementById('city-name'),
     cityCountry: document.getElementById('city-country'),
+    lastUpdated: document.getElementById('last-updated'),
     currentIcon: document.getElementById('current-icon'),
     currentTemp: document.getElementById('current-temp'),
     currentDesc: document.getElementById('current-desc'),
@@ -105,7 +116,12 @@
     statWind: document.getElementById('stat-wind'),
     statHumidity: document.getElementById('stat-humidity'),
     statPressure: document.getElementById('stat-pressure'),
+    hourlyStrip: document.getElementById('hourly-strip'),
     forecastGrid: document.getElementById('forecast-grid'),
+
+    btnSandbox: document.getElementById('btn-sandbox'),
+    btnSandboxReal: document.getElementById('btn-sandbox-real'),
+    sandboxMenu: document.getElementById('sandbox-menu'),
 
     modalOverlay: document.getElementById('modal-overlay'),
     btnModalClose: document.getElementById('btn-modal-close'),
@@ -115,78 +131,6 @@
     cityDropdown: document.getElementById('city-dropdown'),
     cityInputError: document.getElementById('city-input-error'),
     btnUseGeo: document.getElementById('btn-use-geo')
-  };
-
-  /* ======================== ЗВУКИ TERRARIA ======================== */
-  let audioCtx = null;
-  const TERRARIA_SOUNDS = {
-    tick: './sounds/Menu_Tick.wav',
-    open: './sounds/Menu_Open.wav',
-    close: './sounds/Menu_Close.wav',
-    grab: './sounds/Grab.wav',
-    coins: './sounds/Coins.wav',
-    hurt: './sounds/Player_Hit_0.wav'
-  };
-
-  const audioBank = {};
-  Object.entries(TERRARIA_SOUNDS).forEach(([key, src]) => {
-    const audio = new Audio();
-    audio.src = src;
-    audio.volume = 0.45;
-    audio.preload = 'auto';
-    audio.addEventListener('canplaythrough', () => { audioBank[key] = audio; }, { once: true });
-  });
-
-  function playSynthTerraria(name) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioCtx) audioCtx = new AudioContextClass();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const now = audioCtx.currentTime;
-
-    const note = (freq, start, dur, type = 'triangle', vol = 0.08, endFreq = null) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, now + start);
-      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + start + dur);
-      gain.gain.setValueAtTime(0.001, now + start);
-      gain.gain.linearRampToValueAtTime(vol, now + start + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now + start);
-      osc.stop(now + start + dur + 0.01);
-    };
-
-    if (name === 'tick') note(880, 0, 0.045, 'triangle', 0.09, 520);
-    if (name === 'open') { note(340, 0, 0.08, 'triangle', 0.08, 620); note(520, 0.04, 0.09, 'sine', 0.06, 780); }
-    if (name === 'close') note(600, 0, 0.09, 'triangle', 0.08, 300);
-    if (name === 'grab') note(420, 0, 0.05, 'sine', 0.09, 680);
-    if (name === 'coins') { note(1568, 0, 0.08, 'sine', 0.07); note(2093, 0.055, 0.14, 'sine', 0.07); }
-    if (name === 'hurt') note(180, 0, 0.15, 'sawtooth', 0.07, 70);
-  }
-
-  function playTerrariaSound(name) {
-    if (!state.soundEnabled) return;
-    try {
-      if (audioBank[name]) {
-        const clone = audioBank[name].cloneNode();
-        clone.volume = 0.45;
-        clone.play().catch(() => playSynthTerraria(name));
-      } else {
-        playSynthTerraria(name);
-      }
-    } catch {}
-  }
-
-  const sfx = {
-    click: () => playTerrariaSound('tick'),
-    open: () => playTerrariaSound('open'),
-    close: () => playTerrariaSound('close'),
-    grab: () => playTerrariaSound('grab'),
-    success: () => playTerrariaSound('coins'),
-    error: () => playTerrariaSound('hurt')
   };
 
   /* ======================== ПОГОДА И ПИКСЕЛЬНЫЕ ИКОНКИ ======================== */
@@ -219,8 +163,7 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         cities: state.cities,
-        activeId: state.activeId,
-        soundEnabled: state.soundEnabled
+        activeId: state.activeId
       }));
     } catch {}
   }
@@ -230,7 +173,6 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw);
-      if (typeof parsed.soundEnabled === 'boolean') state.soundEnabled = parsed.soundEnabled;
       if (Array.isArray(parsed.cities) && parsed.cities.length > 0) {
         state.cities = parsed.cities.filter((c) => c && typeof c.lat === 'number' && typeof c.lon === 'number' && typeof c.name === 'string');
         state.activeId = parsed.activeId || (state.cities[0] ? state.cities[0].id : null);
@@ -242,29 +184,38 @@
 
   /* ======================== UI ======================== */
   function setViewState(mode, message = '') {
+    state.isLoading = mode === 'loading';
     dom.stateLoading.classList.toggle('hidden', mode !== 'loading');
     dom.stateError.classList.toggle('hidden', mode !== 'error');
     dom.stateEmpty.classList.toggle('hidden', mode !== 'empty');
     dom.stateWeather.classList.toggle('hidden', mode !== 'weather');
     if (mode === 'loading' && message) dom.loadingText.textContent = message;
     if (mode === 'error' && message) dom.errorMessage.textContent = message;
-    dom.btnRefresh.disabled = mode === 'loading' || state.cities.length === 0;
+    dom.btnRefresh.disabled = state.isLoading || state.cities.length === 0;
+    dom.btnRefresh.classList.toggle('is-spinning', state.isLoading);
   }
 
-  function updateSoundButton() {
-    dom.btnSound.textContent = state.soundEnabled ? '🔊' : '🔇';
-    dom.btnSound.setAttribute('aria-pressed', String(state.soundEnabled));
+  function selectCityById(id) {
+    if (state.activeId === id) return;
+    state.activeId = id;
+    saveState();
+    renderHotbar();
+    loadActiveCityWeather(false);
   }
 
   function renderHotbar() {
     dom.hotbar.innerHTML = '';
 
-    state.cities.forEach((city) => {
+    state.cities.forEach((city, idx) => {
       const slot = document.createElement('div');
       slot.className = 'city-slot' + (city.id === state.activeId ? ' active' : '');
       slot.setAttribute('role', 'tab');
       slot.setAttribute('aria-selected', String(city.id === state.activeId));
       slot.tabIndex = 0;
+
+      const keyEl = document.createElement('span');
+      keyEl.className = 'slot-key';
+      keyEl.textContent = String(idx + 1);
 
       const nameEl = document.createElement('span');
       nameEl.className = 'slot-name';
@@ -277,24 +228,14 @@
       removeBtn.setAttribute('aria-label', `Удалить ${city.name}`);
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        sfx.close();
         removeCity(city.id);
       });
 
-      slot.append(nameEl, removeBtn);
+      slot.append(keyEl, nameEl, removeBtn);
 
-      const selectHandler = () => {
-        if (state.activeId === city.id) return;
-        sfx.grab();
-        state.activeId = city.id;
-        saveState();
-        renderHotbar();
-        loadActiveCityWeather(false);
-      };
-
-      slot.addEventListener('click', selectHandler);
+      slot.addEventListener('click', () => selectCityById(city.id));
       slot.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectHandler(); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectCityById(city.id); }
       });
 
       dom.hotbar.appendChild(slot);
@@ -317,7 +258,9 @@
     loadActiveCityWeather(false);
   }
 
-  /* ======================== ГЕОКОДИРОВАНИЕ И ПОГОДА ======================== */
+  /* ======================== ГЕОКОДИРОВАНИЕ И ПОГОДА (ABORT + TIMEOUT) ======================== */
+  let weatherAbortController = null;
+
   async function reverseGeocode(lat, lon) {
     try {
       const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=ru`;
@@ -333,17 +276,21 @@
     }
   }
 
-  async function fetchWeather(city) {
+  async function fetchWeather(city, signal) {
     const params = new URLSearchParams({
       latitude: city.lat.toFixed(4),
       longitude: city.lon.toFixed(4),
       current: 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,surface_pressure,wind_speed_10m',
+      hourly: 'temperature_2m,weather_code,is_day',
       daily: 'weather_code,temperature_2m_max,temperature_2m_min',
       timezone: 'auto',
       forecast_days: '4'
     });
-    const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
+      cache: 'no-store',
+      signal
+    });
+    if (!response.ok) throw new Error(`Ошибка сервера (HTTP ${response.status})`);
     const data = await response.json();
     if (!data.current || !data.daily) throw new Error('Некорректный формат данных.');
     return data;
@@ -352,19 +299,40 @@
   async function loadActiveCityWeather(forceRefresh = false) {
     const city = state.cities.find((c) => c.id === state.activeId);
     if (!city) { setViewState('empty'); return; }
+
     if (!forceRefresh && state.weatherCache.has(city.id)) {
       renderWeather(city, state.weatherCache.get(city.id));
       return;
     }
+
+    if (weatherAbortController) {
+      weatherAbortController.abort('superseded');
+    }
+    const controller = new AbortController();
+    weatherAbortController = controller;
+
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort('timeout');
+    }, FETCH_TIMEOUT_MS);
+
     setViewState('loading', `Загрузка: ${city.name}...`);
+
     try {
-      const data = await fetchWeather(city);
+      const data = await fetchWeather(city, controller.signal);
+      clearTimeout(timeoutId);
+      data._fetchedAt = new Date();
       state.weatherCache.set(city.id, data);
       if (state.activeId === city.id) renderWeather(city, data);
     } catch (err) {
+      clearTimeout(timeoutId);
+      if (controller.signal.aborted && !timedOut) return;
       if (state.activeId === city.id) {
-        sfx.error();
-        setViewState('error', err.message || 'Не удалось получить прогноз.');
+        const msg = timedOut
+          ? 'Превышено время ожидания ответа от сервера.'
+          : (err.message || 'Не удалось получить прогноз.');
+        setViewState('error', msg);
       }
     }
   }
@@ -376,12 +344,45 @@
     return w.charAt(0).toUpperCase() + w.slice(1);
   }
 
+  function renderHourly(data) {
+    dom.hourlyStrip.innerHTML = '';
+    const times = data.hourly?.time || [];
+    if (times.length === 0) return;
+
+    const currentPrefix = (data.current.time || '').slice(0, 13);
+    let startIdx = times.findIndex((t) => t.slice(0, 13) >= currentPrefix);
+    if (startIdx < 0) startIdx = 0;
+
+    for (let i = startIdx; i < Math.min(startIdx + 8, times.length); i++) {
+      const timeStr = times[i].slice(11, 16);
+      const temp = Math.round(data.hourly.temperature_2m[i]);
+      const code = data.hourly.weather_code[i];
+      const isDay = data.hourly.is_day ? data.hourly.is_day[i] === 1 : true;
+      const hInfo = describeWeather(code, isDay);
+
+      const item = document.createElement('div');
+      item.className = 'hour-card';
+      item.innerHTML = `
+        <span class="hour-time">${i === startIdx ? 'Сейчас' : timeStr}</span>
+        <div class="hour-icon" aria-hidden="true">${getPixelIconSvg(hInfo.type, isDay)}</div>
+        <span class="hour-temp">${temp}°</span>
+      `;
+      dom.hourlyStrip.appendChild(item);
+    }
+  }
+
   function renderWeather(city, data) {
     const cur = data.current;
     const isDay = cur.is_day === 1;
     const info = describeWeather(cur.weather_code, isDay);
     const calSeason = detectCalendarSeason(city.lat, cur.time);
-    const visualSeason = resolveVisualSeason(calSeason, cur.temperature_2m, info.type);
+    const visualSeason = resolveVisualSeason(
+      calSeason,
+      cur.temperature_2m,
+      info.type,
+      city,
+      cur.relative_humidity_2m ?? 50
+    );
 
     state.activeScene = {
       type: info.type,
@@ -393,6 +394,10 @@
 
     dom.cityName.textContent = city.isGeo ? `📍 ${city.name}` : city.name;
     dom.cityCountry.textContent = city.country || '';
+    const updatedStr = (data._fetchedAt || new Date()).toLocaleTimeString('ru-RU', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    dom.lastUpdated.textContent = `${city.country ? '• ' : ''}Обновлено в ${updatedStr}`;
 
     dom.currentIcon.innerHTML = getPixelIconSvg(info.type, isDay);
     dom.currentTemp.textContent = `${Math.round(cur.temperature_2m)}°`;
@@ -401,6 +406,8 @@
     dom.statWind.textContent = `${Math.round(cur.wind_speed_10m)} км/ч`;
     dom.statHumidity.textContent = `${Math.round(cur.relative_humidity_2m)}%`;
     dom.statPressure.textContent = `${Math.round(cur.surface_pressure)} гПа`;
+
+    renderHourly(data);
 
     dom.forecastGrid.innerHTML = '';
     (data.daily.time || []).slice(0, 4).forEach((isoDate, i) => {
@@ -452,11 +459,9 @@
         closeModal();
         saveState();
         renderHotbar();
-        sfx.success();
         loadActiveCityWeather(true);
       },
       () => {
-        sfx.error();
         if (state.cities.length === 0) setViewState('empty');
         else loadActiveCityWeather(false);
         openModal(true);
@@ -523,7 +528,6 @@
   function pickSuggestion(index) {
     const picked = state.suggestions[index];
     if (!picked) return;
-    sfx.click();
     state.selectedCandidate = picked;
     dom.cityInput.value = picked.country ? `${picked.name}, ${picked.country}` : picked.name;
     dom.cityInputError.textContent = '';
@@ -572,14 +576,12 @@
     dom.cityInputError.textContent = '';
 
     if (state.cities.length >= MAX_SLOTS) {
-      sfx.error();
       dom.cityInputError.textContent = `Максимум ${MAX_SLOTS} городов.`;
       return;
     }
 
     const rawValue = dom.cityInput.value.trim();
     if (!rawValue) {
-      sfx.error();
       dom.cityInputError.textContent = 'Введите название города.';
       return;
     }
@@ -593,13 +595,11 @@
     }
 
     if (!candidate) {
-      sfx.error();
       dom.cityInputError.textContent = 'Город не найден. Выберите город из списка.';
       return;
     }
 
     if (state.cities.some((c) => !c.isGeo && c.name.toLowerCase() === candidate.name.toLowerCase() && Math.abs(c.lat - candidate.lat) < 0.2)) {
-      sfx.error();
       dom.cityInputError.textContent = 'Этот город уже добавлен.';
       return;
     }
@@ -617,16 +617,15 @@
     saveState();
     renderHotbar();
     closeModal();
-    sfx.success();
     loadActiveCityWeather(true);
   }
 
-/* ======================== ТЕКСТУРЫ И ФОН В СТИЛЕ TERRARIA ======================== */
+  /* ======================== ИНТЕРАКТИВНЫЙ ФОН И БИОМЫ TERRARIA ======================== */
   function initSeasonalField() {
     const ctx = dom.canvas.getContext('2d');
     const TILE = 16;
-    const PX = 2; // размер одного «игрового» пикселя
-    let w = 0, h = 0, flashAlpha = 0, bolt = null;
+    const PX = 2;
+    let w = 0, h = 0, flashAlpha = 0, bolt = null, rafId = null;
 
     const stars = Array.from({ length: 95 }, () => ({
       x: Math.random(), y: Math.random() * 0.56,
@@ -640,6 +639,16 @@
       scale: 0.8 + (i % 3) * 0.25,
       layer: i % 2,
       sp: (i % 2 === 0 ? 0.000035 : 0.000075) + (i % 3) * 0.000018
+    }));
+
+    const fogBanks = Array.from({ length: 14 }, (_, i) => ({
+      x: Math.random(),
+      y: 0.46 + (i % 5) * 0.1,
+      w: 150 + (i % 4) * 70,
+      h: 24 + (i % 3) * 14,
+      layer: i % 2,
+      sp: (i % 2 === 0 ? 0.00007 : 0.00014) + (i % 3) * 0.00003,
+      phase: Math.random() * Math.PI * 2
     }));
 
     const particles = Array.from({ length: 120 }, () => ({
@@ -737,10 +746,48 @@
         leaf: [['#f7c03e', '#db6621', '#a13615', '#661f0b'], ['#9e711d', '#6e3211', '#4a190a', '#2e0e05']],
         leafAlt: [['#f07f37', '#c93c22', '#8c2214', '#57130b'], ['#8c451c', '#631d10', '#421009', '#290905']],
         snowCap: null
+      },
+      desert: {
+        skyDay: ['#3b9cf5', '#ffe7a8'],
+        skyNight: ['#090c21', '#212247'],
+        mtn: ['#d9a65b', '#382a1e'],
+        mtnCap: null,
+        hillFar: ['#e3b76b', '#473624'],
+        hillNear: ['#edc777', '#59452d'],
+        grass: [['#ffea9e', '#f2cf72', '#d9ad52', '#a87d32'], ['#8a7446', '#6e5a34', '#524224', '#382c16']],
+        dirt: [['#e8be68', '#cfa04c', '#ad7e34', '#7d561f'], ['#664f2a', '#523e20', '#3d2d16', '#291d0d']],
+        trunk: [['#4ab83b', '#328f28', '#1d6118'], ['#22591e', '#164014', '#0d290c']],
+        leaf: [['#6ee34b', '#44ba34', '#2b8a24', '#1a5c17'], ['#2d7332', '#1d5723', '#123d18', '#0a260f']],
+        snowCap: null
+      },
+      jungle: {
+        skyDay: ['#1e82d9', '#99e6d8'],
+        skyNight: ['#05121c', '#123338'],
+        mtn: ['#2f7d6e', '#0d2926'],
+        mtnCap: null,
+        hillFar: ['#248f62', '#0d3628'],
+        hillNear: ['#1d7a47', '#0a2e1d'],
+        grass: [['#8cf238', '#52c92a', '#2d9420', '#195c15'], ['#3c7822', '#265718', '#163b10', '#0b2408']],
+        dirt: [['#69505e', '#523d49', '#3d2c36', '#291c24'], ['#33262e', '#261c22', '#1c1419', '#120c10']],
+        trunk: [['#8c6244', '#6e4930', '#4d301e'], ['#422d1f', '#302015', '#1f140c']],
+        leaf: [['#8cf238', '#44bd2b', '#228222', '#114d16'], ['#347521', '#1f5419', '#113812', '#08210a']],
+        snowCap: null
+      },
+      beach: {
+        skyDay: ['#1c8cf2', '#a8ebff'],
+        skyNight: ['#060d24', '#142a59'],
+        mtn: ['#4fa3e0', '#12294d'],
+        mtnCap: null,
+        hillFar: ['#2bb3d9', '#0e3c59'],
+        hillNear: ['#2094c4', '#0b2d47'],
+        grass: [['#fff0b5', '#f5d984', '#dbba63', '#ad8c3e'], ['#8c7b4d', '#70613b', '#54482a', '#382f1b']],
+        dirt: [['#ebd088', '#d4b56a', '#b5944c', '#876b32'], ['#695936', '#544629', '#3d321c', '#292111']],
+        trunk: [['#a87a4a', '#8a5f36', '#614021'], ['#4f3922', '#3d2b19', '#291c0f']],
+        leaf: [['#7ef048', '#48c435', '#2a8f25', '#175917'], ['#327524', '#1f541a', '#123811', '#09210a']],
+        snowCap: null
       }
     };
 
-    /* === ГЕНЕРАТОР ПИКСЕЛЬНЫХ ТАЙЛОВ TERRARIA (8×8 -> 16×16) === */
     const tileCache = new Map();
 
     function hash2d(x, y, seed) {
@@ -749,8 +796,8 @@
       return ((n ^ (n >> 16)) >>> 0) / 4294967295;
     }
 
-    function buildTileSprite(type, season, d, variant) {
-      const key = `${type}_${season}_${d}_${variant}`;
+    function buildTileSprite(type, season, d, variant, exposeLeft = false, exposeRight = false) {
+      const key = `${type}_${season}_${d}_${variant}_${exposeLeft ? 1 : 0}_${exposeRight ? 1 : 0}`;
       if (tileCache.has(key)) return tileCache.get(key);
 
       const c = document.createElement('canvas');
@@ -777,7 +824,6 @@
             put(gx, gy, col);
           }
         }
-        // Тёмные камушки в земле
         const px1 = (variant * 3 + 1) % 6;
         const py1 = (variant * 2 + 4) % 4 + 3;
         put(px1, py1, dirtColors[3]);
@@ -785,45 +831,68 @@
 
         if (type === 'grass') {
           const grassColors = pal.grass[d];
-          // Неровный свисающий край травы/снега, как в Terraria
           const depths = [3, 4, 2, 4, 3, 2, 4, 3];
+
           for (let gx = 0; gx < 8; gx++) {
             const depth = depths[(gx + variant) % 8];
-            put(gx, 0, grassColors[3]); // тёмная верхняя кромка
+            put(gx, 0, grassColors[3]);
             for (let gy = 1; gy <= depth; gy++) {
               const r = hash2d(gx, gy, seed + 13);
               if (gy === 1) put(gx, gy, r > 0.35 ? grassColors[0] : grassColors[1]);
               else if (gy === depth) put(gx, gy, grassColors[2]);
               else put(gx, gy, r > 0.5 ? grassColors[1] : grassColors[2]);
             }
-            // Тень от травы на земле
             if (depth + 1 < 8) put(gx, depth + 1, dirtColors[3]);
+          }
+
+          if (exposeLeft) {
+            for (let gy = 0; gy < 8; gy++) {
+              put(0, gy, gy < 6 ? grassColors[3] : dirtColors[3]);
+              if (gy >= 1 && gy < 6) put(1, gy, gy < 3 ? grassColors[0] : grassColors[1]);
+              if (gy >= 2 && gy < 5) put(2, gy, grassColors[2]);
+            }
+          }
+
+          if (exposeRight) {
+            for (let gy = 0; gy < 8; gy++) {
+              put(7, gy, gy < 6 ? grassColors[3] : dirtColors[3]);
+              if (gy >= 1 && gy < 6) put(6, gy, gy < 3 ? grassColors[1] : grassColors[2]);
+              if (gy >= 2 && gy < 5) put(5, gy, grassColors[2]);
+            }
+          }
+        } else {
+          if (exposeLeft) {
+            for (let gy = 0; gy < 8; gy++) put(0, gy, dirtColors[3]);
+          }
+          if (exposeRight) {
+            for (let gy = 0; gy < 8; gy++) put(7, gy, dirtColors[3]);
           }
         }
       } else if (type === 'stone' || type === 'ore_copper' || type === 'ore_gold') {
         const stoneCols = d === 0
-          ? ['#9097a6', '#727887', '#565c6b', '#3a3e4a']
-          : ['#474c5c', '#363a47', '#272a36', '#1a1c24'];
+          ? ['#9ca3b3', '#7d8494', '#606675', '#424754']
+          : ['#4e5466', '#3b404f', '#2b2f3d', '#1c1f29'];
+
+        const rockMaps = [
+          ['11211001', '10012112', '21123211', '12332101', '01211122', '11101231', '22112122', '13221112'],
+          ['21101121', '11212210', '12321111', '21210122', '11122321', '01211211', '12112102', '23221112'],
+          ['10121112', '11232101', '21121121', '12110232', '11221121', '21321011', '11212112', '12113221'],
+          ['12111012', '23210121', '12112211', '01123112', '11212101', '22111221', '13201132', '12112211']
+        ];
+
+        const map = rockMaps[variant % rockMaps.length];
         for (let gy = 0; gy < 8; gy++) {
           for (let gx = 0; gx < 8; gx++) {
-            const r = hash2d(gx, gy, seed + 55);
-            let col = stoneCols[1];
-            if (r < 0.18) col = stoneCols[0];
-            else if (r > 0.72) col = stoneCols[2];
-            if ((gy === 3 && gx > 1 && gx < 6) || (gx === 5 && gy > 3 && gy < 7)) {
-              col = stoneCols[3]; // трещины камня
-            }
-            put(gx, gy, col);
+            put(gx, gy, stoneCols[Number(map[gy][gx])]);
           }
         }
+
         if (type !== 'stone') {
           const oreCols = type === 'ore_gold'
             ? (d === 0 ? ['#fff08a', '#e8b92c', '#9c6c0e'] : ['#9e8b38', '#755a14', '#473309'])
             : (d === 0 ? ['#f2a766', '#c97236', '#7d3e18'] : ['#8c5734', '#663a1c', '#3d200e']);
           const pts = [[2, 2], [3, 2], [4, 3], [2, 3], [5, 4], [4, 4], [3, 5]];
-          pts.forEach(([ox, oy], i) => {
-            put(ox, oy, oreCols[i < 2 ? 0 : i < 5 ? 1 : 2]);
-          });
+          pts.forEach(([ox, oy], i) => put(ox, oy, oreCols[i < 2 ? 0 : i < 5 ? 1 : 2]));
         }
       }
 
@@ -848,13 +917,10 @@
       const rSq = r * r;
       for (let dy = -r; dy <= r; dy += step) {
         const span = Math.floor(Math.sqrt(Math.max(0, rSq - dy * dy)) / step) * step;
-        if (span > 0) {
-          ctx.fillRect(Math.round(cx - span), Math.round(cy + dy), span * 2, step);
-        }
+        if (span > 0) ctx.fillRect(Math.round(cx - span), Math.round(cy + dy), span * 2, step);
       }
     }
 
-    // Облака с мягким пиксельным контуром
     function drawCloud(cx, cy, scale, isDay, isOvercast, layer) {
       const puffs = [
         { dx: -32, dy: 6, r: 16 },
@@ -863,7 +929,6 @@
         { dx: 34, dy: 2, r: 18 },
         { dx: 0, dy: 6, r: 20 }
       ];
-
       ctx.globalAlpha = layer === 0 ? 0.52 : 0.88;
       const shade = !isDay ? '#2e385e' : isOvercast ? '#7785a3' : '#bfd4f2';
       const mid = !isDay ? '#425080' : isOvercast ? '#9aa7c2' : '#e6f1ff';
@@ -878,28 +943,99 @@
       ctx.globalAlpha = 1;
     }
 
-    function drawMountainsAndHills(pal, d, season) {
+    function drawFogWisp(cx, cy, fw, fh, color) {
+      ctx.fillStyle = color;
+      const step = 4;
+      const halfH = fh / 2;
+      for (let dy = -halfH; dy <= halfH; dy += step) {
+        const norm = dy / halfH;
+        const factor = Math.sqrt(Math.max(0, 1 - norm * norm));
+        const rowW = Math.round((fw * factor) / step) * step;
+        if (rowW > 0) {
+          ctx.fillRect(Math.round(cx - rowW / 2), Math.round(cy + dy), rowW, step);
+        }
+      }
+    }
+
+    function drawFogLayer(time, isDay, windFactor, layer) {
+      if (layer === 0) {
+        const backGrad = ctx.createLinearGradient(0, h * 0.25, 0, h);
+        if (isDay) {
+          backGrad.addColorStop(0, 'rgba(205, 220, 236, 0.08)');
+          backGrad.addColorStop(0.65, 'rgba(215, 228, 242, 0.45)');
+          backGrad.addColorStop(1, 'rgba(225, 236, 247, 0.62)');
+        } else {
+          backGrad.addColorStop(0, 'rgba(32, 46, 76, 0.1)');
+          backGrad.addColorStop(0.65, 'rgba(48, 66, 102, 0.45)');
+          backGrad.addColorStop(1, 'rgba(58, 80, 118, 0.62)');
+        }
+        ctx.fillStyle = backGrad;
+        ctx.fillRect(0, h * 0.25, w, h * 0.75);
+      } else {
+        const frontGrad = ctx.createLinearGradient(0, h * 0.55, 0, h);
+        if (isDay) {
+          frontGrad.addColorStop(0, 'rgba(225, 236, 246, 0)');
+          frontGrad.addColorStop(0.55, 'rgba(225, 236, 246, 0.24)');
+          frontGrad.addColorStop(1, 'rgba(232, 241, 250, 0.42)');
+        } else {
+          frontGrad.addColorStop(0, 'rgba(65, 88, 125, 0)');
+          frontGrad.addColorStop(0.55, 'rgba(65, 88, 125, 0.22)');
+          frontGrad.addColorStop(1, 'rgba(75, 102, 140, 0.38)');
+        }
+        ctx.fillStyle = frontGrad;
+        ctx.fillRect(0, h * 0.55, w, h * 0.45);
+      }
+
+      const wispColor = isDay
+        ? (layer === 0 ? 'rgba(235, 244, 252, 0.24)' : 'rgba(242, 248, 255, 0.28)')
+        : (layer === 0 ? 'rgba(110, 140, 180, 0.18)' : 'rgba(130, 165, 205, 0.22)');
+
+      fogBanks.forEach((f) => {
+        if (f.layer !== layer) return;
+        f.x += f.sp * windFactor;
+        if (f.x > 1.25) f.x = -0.25;
+        const cx = Math.floor(f.x * w);
+        const cy = Math.floor(f.y * h + Math.sin(time * 0.001 + f.phase) * 6);
+        drawFogWisp(cx, cy, f.w, f.h, wispColor);
+      });
+    }
+
+    function drawMountainsAndHills(pal, d, season, time = 0) {
+      if (season === 'beach') {
+        const seaTop = h - 165;
+        const seaGrad = ctx.createLinearGradient(0, seaTop, 0, h);
+        seaGrad.addColorStop(0, d === 0 ? '#1ea8e8' : '#0b2c52');
+        seaGrad.addColorStop(1, d === 0 ? '#0d6ca8' : '#061933');
+        ctx.fillStyle = seaGrad;
+        ctx.fillRect(0, seaTop, w, h - seaTop);
+
+        ctx.fillStyle = d === 0 ? 'rgba(215, 248, 255, 0.55)' : 'rgba(120, 185, 235, 0.25)';
+        const waveShift = Math.floor((time * 0.025) % 48);
+        for (let wy = seaTop + 10; wy < h - 90; wy += 18) {
+          for (let wx = -48 + (wy % 2 === 0 ? waveShift : -waveShift); wx < w; wx += 48) {
+            ctx.fillRect(wx, wy, 20, 3);
+          }
+        }
+        return;
+      }
+
       const step = 6;
       const snowLine = h - 225;
-
       for (let x = 0; x < w + step; x += step) {
         const wave = Math.sin(x * 0.0042) * 58 + Math.cos(x * 0.011) * 28 + Math.sin(x * 0.021) * 10;
         const topY = Math.round((h - 195 - wave) / 4) * 4;
         ctx.fillStyle = pal.mtn[d];
         ctx.fillRect(x, topY, step + 1, h - topY);
-
         if (season === 'winter' && pal.mtnCap && topY < snowLine) {
           ctx.fillStyle = pal.mtnCap[d];
           ctx.fillRect(x, topY, step + 1, snowLine - topY);
         }
       }
-
       ctx.fillStyle = pal.hillFar[d];
       for (let x = 0; x < w + step; x += step) {
         const hh = Math.round((148 + Math.sin(x * 0.006) * 34 + Math.cos(x * 0.014) * 16) / 4) * 4;
         ctx.fillRect(x, h - hh, step + 1, hh);
       }
-
       ctx.fillStyle = pal.hillNear[d];
       for (let x = 0; x < w + step; x += step) {
         const hh = Math.round((114 + Math.sin(x * 0.009 + 1.5) * 24 + Math.cos(x * 0.02) * 10) / 4) * 4;
@@ -907,7 +1043,6 @@
       }
     }
 
-    // Дерево в стиле Terraria: текстурированный ствол с корой + пиксельная крона с контуром
     function drawTree(x, gy, season, isDay, idx, time, windFactor) {
       const pal = SEASONS[season];
       const d = isDay ? 0 : 1;
@@ -915,12 +1050,70 @@
       const trunkH = 76 + (idx % 3) * 22;
       const sway = Math.round(Math.sin(time * 0.002 * windFactor + idx) * (windFactor > 1.6 ? 2 : 1));
 
-      // Контур корней и ствола
+      if (season === 'desert') {
+        const ch = 56 + (idx % 3) * 16;
+        const cactus = pal.trunk[d];
+        ctx.fillStyle = '#141218';
+        ctx.fillRect(x - 2, gy - ch - 2, 18, ch + 2);
+        ctx.fillStyle = cactus[1];
+        ctx.fillRect(x, gy - ch, 14, ch);
+        ctx.fillStyle = cactus[0];
+        ctx.fillRect(x + 2, gy - ch, 4, ch);
+        ctx.fillStyle = cactus[2];
+        ctx.fillRect(x + 10, gy - ch, 4, ch);
+
+        const ly = gy - Math.floor(ch * 0.65);
+        ctx.fillStyle = '#141218';
+        ctx.fillRect(x - 16, ly - 16, 16, 10);
+        ctx.fillRect(x - 16, ly - 16, 12, 24);
+        ctx.fillStyle = cactus[1];
+        ctx.fillRect(x - 14, ly - 14, 14, 6);
+        ctx.fillRect(x - 14, ly - 14, 8, 20);
+
+        if (idx % 2 === 0) {
+          const ry = gy - Math.floor(ch * 0.48);
+          ctx.fillStyle = '#141218';
+          ctx.fillRect(x + 14, ry - 14, 16, 10);
+          ctx.fillRect(x + 18, ry - 14, 12, 22);
+          ctx.fillStyle = cactus[1];
+          ctx.fillRect(x + 14, ry - 12, 14, 6);
+          ctx.fillRect(x + 20, ry - 12, 8, 18);
+        }
+        return;
+      }
+
+      if (season === 'beach') {
+        const ph = 86 + (idx % 3) * 18;
+        const lean = idx % 2 === 0 ? 1 : -1;
+        for (let seg = 0; seg < ph; seg += 8) {
+          const sx = x + Math.round((seg / ph) * 14 * lean);
+          const sy = gy - seg - 8;
+          ctx.fillStyle = '#141218';
+          ctx.fillRect(sx - 2, sy, 14, 8);
+          ctx.fillStyle = seg % 16 === 0 ? trunkCols[0] : trunkCols[1];
+          ctx.fillRect(sx, sy, 10, 8);
+        }
+        const topX = x + 14 * lean + 5 + sway;
+        const topY = gy - ph;
+        const lCol = pal.leaf[d];
+        [[-36, -6, 36, 8], [2, -6, 36, 8], [-28, -16, 28, 8], [2, -16, 28, 8], [-24, 4, 22, 6], [6, 4, 22, 6]].forEach(([dx, dy, lw, lh]) => {
+          ctx.fillStyle = lCol[3];
+          ctx.fillRect(topX + dx - 2, topY + dy - 2, lw + 4, lh + 4);
+          ctx.fillStyle = lCol[1];
+          ctx.fillRect(topX + dx, topY + dy, lw, lh);
+          ctx.fillStyle = lCol[0];
+          ctx.fillRect(topX + dx, topY + dy, lw, 3);
+        });
+        ctx.fillStyle = '#5c381c';
+        ctx.fillRect(topX - 6, topY + 2, 6, 6);
+        ctx.fillRect(topX + 2, topY + 3, 6, 6);
+        return;
+      }
+
       ctx.fillStyle = '#141218';
       ctx.fillRect(x - 8, gy - 6, 30, 6);
       ctx.fillRect(x - 2, gy - trunkH, 18, trunkH);
 
-      // Кора ствола (3 вертикальных полосы + сучки)
       ctx.fillStyle = trunkCols[0];
       ctx.fillRect(x, gy - trunkH, 4, trunkH);
       ctx.fillStyle = trunkCols[1];
@@ -928,7 +1121,6 @@
       ctx.fillStyle = trunkCols[2];
       ctx.fillRect(x + 10, gy - trunkH, 4, trunkH);
 
-      // Корни
       ctx.fillStyle = trunkCols[1];
       ctx.fillRect(x - 6, gy - 4, 26, 4);
       ctx.fillStyle = trunkCols[2];
@@ -964,7 +1156,6 @@
           }
         });
       } else {
-        // Боковая ветка
         const bSide = idx % 2 === 0 ? -12 : 14;
         ctx.fillStyle = '#141218';
         ctx.fillRect(x + bSide - 2, gy - trunkH + 20, 16, 8);
@@ -974,13 +1165,11 @@
         const cx = x + 7 + sway;
         const cy = gy - trunkH - 12;
 
-        // Тёмный пиксельный контур кроны
         ctx.fillStyle = leafSet[3];
         drawPixelCircle(cx - 16, cy + 4, 24, 4);
         drawPixelCircle(cx + 16, cy + 4, 24, 4);
         drawPixelCircle(cx, cy - 12, 28, 4);
 
-        // Теневой и основной слои листвы
         ctx.fillStyle = leafSet[2];
         drawPixelCircle(cx - 15, cy + 4, 20, 4);
         drawPixelCircle(cx + 15, cy + 4, 20, 4);
@@ -991,11 +1180,19 @@
         drawPixelCircle(cx + 13, cy, 16, 4);
         drawPixelCircle(cx, cy - 14, 20, 4);
 
-        // Светлые пиксельные кластеры листвы сверху
         ctx.fillStyle = leafSet[0];
         drawPixelCircle(cx - 6, cy - 18, 11, 4);
         drawPixelCircle(cx - 15, cy - 4, 8, 4);
         drawPixelCircle(cx + 10, cy - 12, 8, 4);
+
+        if (season === 'jungle') {
+          ctx.fillStyle = leafSet[2];
+          ctx.fillRect(cx - 22, cy + 20, 4, 26);
+          ctx.fillRect(cx + 18, cy + 18, 4, 34);
+          ctx.fillStyle = leafSet[1];
+          ctx.fillRect(cx - 22, cy + 20, 2, 24);
+          ctx.fillRect(cx + 18, cy + 18, 2, 32);
+        }
       }
     }
 
@@ -1012,8 +1209,36 @@
       bolt.alpha -= 0.06;
     }
 
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('.t-panel, .city-slot, .modal-overlay, .sandbox-wrap, button, input')) {
+        return;
+      }
+      const scene = state.sceneOverride || state.activeScene;
+      const slimeCx = slime.x + 11;
+      const slimeCy = slime.y - 8;
+      const dist = Math.hypot(e.clientX - slimeCx, e.clientY - slimeCy);
+
+      if (dist <= 44) {
+        slime.dir = e.clientX < slimeCx ? 1 : -1;
+        slime.vx = 2.9 * slime.dir;
+        slime.vy = -9.4;
+        slime.state = 'air';
+        for (let i = 0; i < 7; i++) {
+          slimeDrops.push({
+            x: slimeCx, y: slimeCy,
+            vx: (Math.random() - 0.5) * 4.2,
+            vy: -2.2 - Math.random() * 2.8,
+            life: 1
+          });
+        }
+      } else if (!scene.isDay && e.clientY < h * 0.6) {
+        shootingStar = { x: e.clientX, y: e.clientY, life: 1 };
+      }
+    });
+
     function frame(time) {
-      const { type, isDay, season, temp, wind } = state.activeScene;
+      const scene = state.sceneOverride || state.activeScene;
+      const { type, isDay, season, temp, wind } = scene;
       const pal = SEASONS[season] || SEASONS.summer;
       const d = isDay ? 0 : 1;
       const isStorm = type === 'storm';
@@ -1091,14 +1316,15 @@
         drawPixelCircle(sx + 8, sy - 4, 16, 4);
       }
 
-      // 4. Облака и горы
+      // 4. Облака, горы/океан и задний слой тумана
       clouds.filter((c) => c.layer === 0).forEach((c) => {
         c.x += c.sp * windFactor;
         if (c.x > 1.2) c.x = -0.25;
         drawCloud(Math.floor(c.x * w), Math.floor(c.y * h), c.scale, isDay, isOvercast, 0);
       });
 
-      drawMountainsAndHills(pal, d, season);
+      drawMountainsAndHills(pal, d, season, time);
+      if (type === 'fog') drawFogLayer(time, isDay, windFactor, 0);
 
       clouds.filter((c) => c.layer === 1).forEach((c) => {
         c.x += c.sp * windFactor;
@@ -1121,41 +1347,41 @@
         });
       }
 
-      // 6. Тайловое поле Terraria (запечённые 16×16 текстуры), деревья и декор
+      // 6. Тайловое поле Terraria
       const cols = Math.ceil(w / TILE) + 1;
       const grassSway = Math.round(Math.sin(time * 0.004 * windFactor));
       for (let c = 0; c < cols; c++) {
         const x = c * TILE;
         const gy = groundY(c);
+        const leftGy = groundY(c - 1);
+        const rightGy = groundY(c + 1);
 
-        // Верхний тайл травы/снега
-        ctx.drawImage(buildTileSprite('grass', season, d, c % 4), x, gy);
+        ctx.drawImage(buildTileSprite('grass', season, d, c % 4, gy < leftGy, gy < rightGy), x, gy);
 
-        // Колышущиеся травинки
-        if (season !== 'winter' && c % 2 === 0) {
+        if (season !== 'winter' && season !== 'desert' && season !== 'beach' && c % 2 === 0) {
           ctx.fillStyle = pal.grass[d][1];
           ctx.fillRect(x + 3 + grassSway, gy - 4, 2, 4);
           ctx.fillRect(x + 11 + grassSway, gy - 5, 2, 5);
         }
 
-        // Слои земли, камня и руды
+        const stoneStartRow = 3 + (c % 2);
         for (let y = gy + TILE; y < h; y += TILE) {
           const row = Math.floor((y - gy) / TILE);
           const variant = (c * 3 + row * 5) % 4;
           let tileType = 'dirt';
-          if (row >= 3) {
+          if (row >= stoneStartRow) {
             const oreHash = (c * 7 + row * 13) % 29;
             tileType = oreHash === 0 ? 'ore_gold' : oreHash === 11 ? 'ore_copper' : 'stone';
           }
-          ctx.drawImage(buildTileSprite(tileType, season, d, variant), x, y);
+          const expL = tileType === 'dirt' && y < leftGy;
+          const expR = tileType === 'dirt' && y < rightGy;
+          ctx.drawImage(buildTileSprite(tileType, season, d, variant, expL, expR), x, y);
         }
 
-        // Деревья
-        if (c % 11 === 4) {
+        if (c % 11 === 4 && gy === leftGy && gy === rightGy) {
           drawTree(x, gy, season, isDay, c, time, windFactor);
         }
 
-        // Декор поверхности
         if (c % 11 !== 4 && c % 11 !== 5) {
           if (!isDay && c % 17 === 9) {
             const tGlow = ctx.createRadialGradient(x + 8, gy - 18, 4, x + 8, gy - 18, 36);
@@ -1192,7 +1418,7 @@
             ctx.fillRect(x + 4, gy - 20, 9, 8);
             ctx.fillStyle = '#6b4122';
             ctx.fillRect(x + 6, gy - 18, 5, 4);
-          } else if ((season === 'autumn' || isRain) && c % 12 === 2) {
+          } else if ((season === 'autumn' || isRain) && season !== 'desert' && c % 12 === 2) {
             ctx.fillStyle = '#e8dcc8';
             ctx.fillRect(x + 6, gy - 6, 4, 6);
             ctx.fillStyle = '#d9483b';
@@ -1203,7 +1429,7 @@
         }
       }
 
-      // 7. Слизень с физикой и полупрозрачной гелевой текстурой Terraria
+      // 7. Слизень
       const sCol = Math.max(0, Math.min(cols - 1, Math.floor(slime.x / TILE)));
       const sGround = groundY(sCol);
       if (!slime.inited) { slime.y = sGround; slime.inited = true; }
@@ -1268,9 +1494,11 @@
       slime.x = Math.max(24, Math.min(w - 48, slime.x));
       const slimePalette = season === 'winter'
         ? { body: 'rgba(142,230,255,0.88)', light: '#eefcff', dark: 'rgba(65,165,205,0.9)' }
-        : season === 'autumn'
+        : season === 'desert' || season === 'autumn'
           ? { body: 'rgba(242,184,48,0.88)', light: '#fff4b3', dark: 'rgba(176,115,16,0.9)' }
-          : { body: 'rgba(40,169,255,0.86)', light: '#b3ebff', dark: 'rgba(18,100,186,0.9)' };
+          : season === 'jungle'
+            ? { body: 'rgba(72,214,62,0.88)', light: '#c8ff99', dark: 'rgba(32,128,36,0.9)' }
+            : { body: 'rgba(40,169,255,0.86)', light: '#b3ebff', dark: 'rgba(18,100,186,0.9)' };
 
       const shadowScale = Math.max(0.35, 1 - Math.max(0, sGround - slime.y) / 120);
       const shadowW = Math.round(24 * shadowScale);
@@ -1314,7 +1542,7 @@
       }
 
       // 8. Бабочки днём и светлячки тёплой ночью
-      if (isDay && !isRain && !isSnowing && (season === 'spring' || season === 'summer') && temp >= 14) {
+      if (isDay && !isRain && !isSnowing && (season === 'spring' || season === 'summer' || season === 'jungle') && temp >= 14) {
         butterflies.forEach((b, i) => {
           b.x += 0.00035 * Math.cos(time * 0.001 + i);
           const bx = Math.floor(((b.x % 1) + 1) % 1 * w);
@@ -1379,10 +1607,9 @@
         if (sp.life <= 0) splashes.splice(i, 1);
       }
 
-      // 10. Туман и молния
+      // 10. Передний слой тумана и молния
       if (type === 'fog') {
-        ctx.fillStyle = isDay ? 'rgba(220, 232, 245, 0.3)' : 'rgba(40, 52, 82, 0.36)';
-        ctx.fillRect(0, 0, w, h);
+        drawFogLayer(time, isDay, windFactor, 1);
       }
 
       if (isStorm && Math.random() < 0.005) {
@@ -1404,30 +1631,128 @@
         flashAlpha = Math.max(0, flashAlpha - 0.04);
       }
 
-      requestAnimationFrame(frame);
+      rafId = requestAnimationFrame(frame);
     }
 
-    requestAnimationFrame(frame);
+    function startLoop() {
+      if (!rafId) rafId = requestAnimationFrame(frame);
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    });
+
+    startLoop();
   }
 
   /* ======================== СОБЫТИЯ И СТАРТ ======================== */
   function bindEvents() {
-    dom.btnSound.addEventListener('click', () => {
-      state.soundEnabled = !state.soundEnabled;
-      updateSoundButton();
-      saveState();
-      if (state.soundEnabled) sfx.click();
+    dom.btnRefresh.addEventListener('click', () => {
+      state.weatherCache.clear();
+      loadActiveCityWeather(true);
     });
-    dom.btnRefresh.addEventListener('click', () => { sfx.click(); state.weatherCache.clear(); loadActiveCityWeather(true); });
-    dom.btnAddTop.addEventListener('click', () => { sfx.open(); openModal(false); });
-    dom.btnRetry.addEventListener('click', () => { sfx.click(); loadActiveCityWeather(true); });
-    dom.btnErrorAdd.addEventListener('click', () => { sfx.open(); openModal(false); });
-    dom.btnEmptyGeo.addEventListener('click', () => { sfx.click(); requestGeolocation(false); });
-    dom.btnEmptyAdd.addEventListener('click', () => { sfx.open(); openModal(false); });
-    dom.btnModalClose.addEventListener('click', () => { sfx.close(); closeModal(); });
-    dom.modalOverlay.addEventListener('click', (e) => { if (e.target === dom.modalOverlay) { sfx.close(); closeModal(); } });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dom.modalOverlay.classList.contains('hidden')) { sfx.close(); closeModal(); } });
-    dom.btnUseGeo.addEventListener('click', () => { sfx.click(); requestGeolocation(false); });
+    dom.btnAddTop.addEventListener('click', () => openModal(false));
+    dom.btnRetry.addEventListener('click', () => loadActiveCityWeather(true));
+    dom.btnErrorAdd.addEventListener('click', () => openModal(false));
+    dom.btnEmptyGeo.addEventListener('click', () => requestGeolocation(false));
+    dom.btnEmptyAdd.addEventListener('click', () => openModal(false));
+    dom.btnModalClose.addEventListener('click', closeModal);
+    dom.modalOverlay.addEventListener('click', (e) => { if (e.target === dom.modalOverlay) closeModal(); });
+    dom.btnUseGeo.addEventListener('click', () => requestGeolocation(false));
+
+    // Конструктор фона (Демо)
+    function syncSandboxUI() {
+      const isReal = state.sceneOverride === null;
+      const cur = state.sceneOverride || state.activeScene;
+
+      dom.btnSandboxReal.classList.toggle('active', isReal);
+      dom.btnSandbox.classList.toggle('t-btn-gold', !isReal);
+      dom.btnSandbox.textContent = isReal ? 'Демо' : 'Демо (вкл)';
+
+      dom.sandboxMenu.querySelectorAll('[data-season]').forEach((b) => {
+        b.classList.toggle('active', !isReal && b.dataset.season === cur.season);
+      });
+      dom.sandboxMenu.querySelectorAll('[data-weather]').forEach((b) => {
+        b.classList.toggle('active', !isReal && b.dataset.weather === cur.type);
+      });
+      dom.sandboxMenu.querySelectorAll('[data-day]').forEach((b) => {
+        b.classList.toggle('active', !isReal && String(cur.isDay) === b.dataset.day);
+      });
+    }
+
+    dom.btnSandbox.addEventListener('click', () => {
+      const closed = dom.sandboxMenu.classList.toggle('hidden');
+      dom.btnSandbox.setAttribute('aria-expanded', String(!closed));
+      if (!closed) syncSandboxUI();
+    });
+
+    dom.btnSandboxReal.addEventListener('click', () => {
+      state.sceneOverride = null;
+      syncSandboxUI();
+    });
+
+    dom.sandboxMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('.sandbox-btn');
+      if (!btn || btn === dom.btnSandboxReal) return;
+
+      const next = { ...(state.sceneOverride || state.activeScene) };
+
+      if (btn.dataset.season) {
+        next.season = btn.dataset.season;
+        if (next.season === 'winter') next.temp = -5;
+        else if (next.season === 'desert') next.temp = 35;
+        else if (next.season === 'mild_winter') next.temp = 4;
+        else if (next.temp <= 3 && next.type !== 'snow') next.temp = 20;
+      }
+
+      if (btn.dataset.weather) {
+        next.type = btn.dataset.weather;
+        if (next.type === 'snow') next.temp = -3;
+        else if (next.season !== 'winter' && next.temp <= 3) next.temp = 18;
+        next.wind = next.type === 'storm' ? 32 : next.type === 'rain' ? 20 : 10;
+      }
+
+      if (btn.dataset.day !== undefined) {
+        next.isDay = btn.dataset.day === 'true';
+      }
+
+      state.sceneOverride = next;
+      syncSandboxUI();
+    });
+
+    // Горячие клавиши: 1–9 переключение городов, R/К — обновить, Esc — закрыть окна
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!dom.modalOverlay.classList.contains('hidden')) closeModal();
+        if (!dom.sandboxMenu.classList.contains('hidden')) {
+          dom.sandboxMenu.classList.add('hidden');
+          dom.btnSandbox.setAttribute('aria-expanded', 'false');
+        }
+        return;
+      }
+
+      if (!dom.modalOverlay.classList.contains('hidden')) return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key >= '1' && e.key <= '9') {
+        const target = state.cities[Number(e.key) - 1];
+        if (target) selectCityById(target.id);
+      } else if (e.key.toLowerCase() === 'r' || e.key.toLowerCase() === 'к') {
+        if (!state.isLoading && state.cities.length > 0) {
+          state.weatherCache.clear();
+          loadActiveCityWeather(true);
+        }
+      }
+    });
 
     dom.cityInput.addEventListener('input', () => {
       state.selectedCandidate = null;
@@ -1460,7 +1785,6 @@
     initSeasonalField();
     bindEvents();
     const hasSaved = loadState();
-    updateSoundButton();
     renderHotbar();
     if (hasSaved) loadActiveCityWeather(true);
     else requestGeolocation(true);
